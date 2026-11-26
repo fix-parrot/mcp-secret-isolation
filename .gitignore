@@ -1,0 +1,17 @@
+# Secrets and runtime state
+secrets.env
+auth.json
+credentials.json
+
+# Scratch
+.temp/
+.sdd/
+*.log
+.DS_Store
+
+# Node
+node_modules/
+
+# Build output
+/mcr
+*.tgz

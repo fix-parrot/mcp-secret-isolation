@@ -1,0 +1,15 @@
+name: Set up the repository
+description: Install the Node version .nvmrc pins and the locked dependencies.
+
+# The job checks out first: a composite action that lives in the repository is
+# only available after the checkout. Everything else a job needs to build and
+# test is here, so the Node pin lives in .nvmrc alone.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version-file: .nvmrc
+        cache: npm
+    - run: npm ci
+      shell: bash

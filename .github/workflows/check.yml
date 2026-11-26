@@ -1,0 +1,19 @@
+name: check
+
+on:
+  # A tag push belongs to release.yml. A push to main must run the checks, so
+  # the merge commit carries its own `check` run.
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  check:
+    # The tests use plutil, launchctl paths and the macOS service paths.
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: npm run check

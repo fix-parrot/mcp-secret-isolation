@@ -1,0 +1,100 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.repository == 'fix-parrot/mcp-secret-isolation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Verify tag matches package version
+        id: version
+        run: |
+          node -e '
+            const tag = process.env.GITHUB_REF_NAME.replace(/^v/, "");
+            const { version } = require("./package.json");
+            if (tag !== version) {
+              console.log(`::error::Tag ${tag} does not match package.json (${version})`);
+              process.exit(1);
+            }
+            require("node:fs").appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\n`);
+          '
+      # One pack call names the tarball, so the asset copy and the upload read
+      # the same file instead of a glob over the workspace.
+      - name: Pack
+        id: pack
+        run: |
+          tarball=$(npm pack --silent | tail -n1)
+          test -f "$tarball"
+          echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
+      # `mcr upgrade` reads releases/latest/download/mcr.tgz, so the asset
+      # name must not carry the version. The versioned tarball stays for a
+      # pinned install.
+      - name: Add the stable asset name
+        run: cp "${{ steps.pack.outputs.tarball }}" mcr.tgz
+      # The body prints the command for this tag, not the README one: the
+      # README installs `latest`, and a release page must teach its own version.
+      # tests/release-workflow.test.js holds both commands to one shape.
+      - name: Build the install command
+        id: install
+        run: |
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${{ steps.pack.outputs.tarball }}"
+          echo "command=npx -y ${url} install" >> "$GITHUB_OUTPUT"
+      # The page says what changed before it says how to install. The section
+      # comes from CHANGELOG.md, so a tag whose version has no section stops
+      # here instead of publishing a page with no notes.
+      - name: Build the release body
+        run: |
+          {
+            node scripts/release-notes.js "${{ steps.version.outputs.version }}"
+            echo
+            echo "Install this version:"
+            echo
+            echo '```bash'
+            echo "${{ steps.install.outputs.command }}"
+            echo '```'
+            echo
+            echo "For the latest release, use the command in"
+            echo "[README Quick start](https://github.com/${GITHUB_REPOSITORY}#quick-start)."
+          } > "$RUNNER_TEMP/release-body.md"
+      # A draft release is hidden and does not move `releases/latest`. The
+      # assets arrive first, the checks run on them, and the last step
+      # publishes. A failure leaves a hidden draft, never a published release
+      # whose stable asset is missing.
+      - name: Create the draft release and upload the assets
+        uses: softprops/action-gh-release@v3
+        with:
+          name: ${{ github.ref_name }}
+          body_path: ${{ runner.temp }}/release-body.md
+          draft: true
+          fail_on_unmatched_files: true
+          files: |
+            ${{ steps.pack.outputs.tarball }}
+            mcr.tgz
+      # The bytes that ship are the bytes `mcr upgrade` installs, so run them.
+      - name: Check the unpacked tarball
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          prefix="$RUNNER_TEMP/unpacked"
+          mkdir -p "$prefix"
+          tar -xzf "${{ steps.pack.outputs.tarball }}" -C "$prefix"
+          test -f "$prefix/package/broker/broker.mjs"
+          test -x "$prefix/package/mcr"
+          node --check "$prefix/package/broker/broker.mjs"
+          test "$(node "$prefix/package/mcr" --version)" = "$VERSION"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false --latest
